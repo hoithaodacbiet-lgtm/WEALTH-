@@ -1,9 +1,53 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { ShieldCheck } from 'lucide-react';
 import { AdminDrawer } from './components/AdminDrawer';
+import { CoverScreen } from './components/CoverScreen';
 
 const ORIGINAL_HTML_URL = '/assets/aistudio/Hoach_dinh_tai_chinh_6611add4.html';
 const VISITOR_SESSION_KEY = 'km_visitor_sid';
+const BRAND_LABEL = 'WEALTH ANALYTICS - TUYEN NGUYEN';
+const TUYEN_TAB_ID = 'tab-tuyen-nguyen';
+const TUYEN_AVATAR_URL = '/assets/aistudio/image_01b488d2.png';
+
+function ensureTuyenNguyenTab(doc: Document): void {
+  const tabsNav = doc.getElementById('tabs');
+  if (!tabsNav) return;
+  if (doc.getElementById(TUYEN_TAB_ID)) return;
+
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.id = TUYEN_TAB_ID;
+  btn.title = 'Xem trang giới thiệu chuyên gia Tuyền Nguyễn';
+  btn.style.display = 'inline-flex';
+  btn.style.alignItems = 'center';
+  btn.style.gap = '7px';
+  btn.style.borderColor = 'rgba(230, 199, 128, 0.55)';
+
+  const avatar = doc.createElement('img');
+  avatar.src = TUYEN_AVATAR_URL;
+  avatar.alt = '';
+  avatar.style.width = '20px';
+  avatar.style.height = '20px';
+  avatar.style.borderRadius = '9999px';
+  avatar.style.objectFit = 'cover';
+  avatar.style.objectPosition = 'top';
+  avatar.style.border = '1px solid rgba(230, 199, 128, 0.85)';
+  avatar.style.flexShrink = '0';
+
+  const label = doc.createElement('span');
+  label.textContent = 'Tuyền Nguyễn';
+
+  btn.appendChild(avatar);
+  btn.appendChild(label);
+
+  const homeTab = tabsNav.querySelector('button[data-t="home"]');
+  if (homeTab) {
+    tabsNav.insertBefore(btn, homeTab);
+  } else {
+    tabsNav.prepend(btn);
+  }
+}
 
 function getOrCreateSessionId(): string {
   try {
@@ -43,12 +87,21 @@ function readProfileFromIframe(doc: Document): ProfileSnapshot {
   };
 }
 
+function applyBrandText(doc: Document): void {
+  doc.querySelectorAll('.brand small, #cover .kk, .dh small').forEach((el) => {
+    if (el.textContent?.trim() === 'WEALTH ANALYTICS') {
+      el.textContent = BRAND_LABEL;
+    }
+  });
+}
+
 export default function App() {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const lastSubmittedRef = useRef<string>('');
   const cleanupRef = useRef<(() => void) | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [showCover, setShowCover] = useState(true);
 
   const submitProfile = useCallback(
     async (doc: Document, source: 'trang-chu' | 'nhap-lieu' | 'xem-ket-qua', force = false) => {
@@ -95,6 +148,25 @@ export default function App() {
     if (!doc) return;
 
     const currentDoc = doc;
+
+    // Immediately hide the original built-in cover so the user sees the Tuyền Nguyễn luxury cover once
+    const innerCover = currentDoc.getElementById('cover');
+    if (innerCover) {
+      innerCover.classList.add('off');
+    }
+
+    // Add a "Tuyền Nguyễn" tab right before "Trang chủ" at runtime
+    ensureTuyenNguyenTab(currentDoc);
+
+    // Update visible brand label & PDF print headers without altering the HTML file
+    applyBrandText(currentDoc);
+    const pdoc = currentDoc.getElementById('pdoc');
+    const brandObserver = pdoc
+      ? new MutationObserver(() => applyBrandText(currentDoc))
+      : null;
+    if (pdoc && brandObserver) {
+      brandObserver.observe(pdoc, { childList: true, subtree: true });
+    }
 
     const isProfileElement = (target: EventTarget | null): 'trang-chu' | 'nhap-lieu' | null => {
       if (!(target instanceof Element)) return null;
@@ -149,6 +221,17 @@ export default function App() {
     const onClick = (e: Event) => {
       const target = e.target;
       if (!(target instanceof Element)) return;
+      if (target.closest(`#${TUYEN_TAB_ID}`)) {
+        // Prevent the embedded HTML's tab handler from calling go(undefined)
+        e.preventDefault();
+        e.stopPropagation();
+        if (debounceTimerRef.current !== null) {
+          window.clearTimeout(debounceTimerRef.current);
+        }
+        void submitProfile(currentDoc, 'trang-chu');
+        setShowCover(true);
+        return;
+      }
       if (target.closest('#bGo')) {
         if (debounceTimerRef.current !== null) {
           window.clearTimeout(debounceTimerRef.current);
@@ -166,6 +249,7 @@ export default function App() {
     currentDoc.addEventListener('click', onClick, true);
 
     cleanupRef.current = () => {
+      brandObserver?.disconnect();
       currentDoc.removeEventListener('input', onInput, true);
       currentDoc.removeEventListener('change', onChange, true);
       currentDoc.removeEventListener('focusout', onFocusOut, true);
@@ -181,6 +265,15 @@ export default function App() {
       cleanupRef.current?.();
     };
   }, []);
+
+  const handleStart = () => {
+    const doc = iframeRef.current?.contentDocument;
+    if (doc) {
+      doc.getElementById('cover')?.classList.add('off');
+      applyBrandText(doc);
+    }
+    setShowCover(false);
+  };
 
   // Also ensure the latest filled fields are sent right before the admin opens the Admin drawer
   const handleOpenAdmin = () => {
@@ -202,12 +295,17 @@ export default function App() {
         className="block h-full w-full border-0"
       />
 
+      {/* Luxury cover screen featuring Tuyền Nguyễn */}
+      <AnimatePresence>
+        {showCover && <CoverScreen visible={showCover} onStart={handleStart} />}
+      </AnimatePresence>
+
       {/* Discreet Admin tab trigger outside the original HTML */}
       <button
         type="button"
         onClick={handleOpenAdmin}
         title="Mở tab Admin quản lý thông tin khách hàng"
-        className="fixed bottom-4 right-4 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#e6c780]/60 bg-[#051d14]/90 px-3.5 py-2 text-xs font-bold text-[#f6e6b0] opacity-85 shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-[#082d1f] hover:opacity-100 print:hidden"
+        className="fixed top-4 right-4 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#e6c780]/60 bg-[#051d14]/90 px-3.5 py-2 text-xs font-bold text-[#f6e6b0] opacity-85 shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-[#082d1f] hover:opacity-100 print:hidden"
       >
         <ShieldCheck className="h-3.5 w-3.5 text-[#e6c780]" />
         Admin
