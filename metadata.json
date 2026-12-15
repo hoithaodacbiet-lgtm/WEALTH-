@@ -1,0 +1,6 @@
+{
+  "name": "Hoạch định Tài chính Cá nhân",
+  "description": "Ứng dụng hoạch định tài chính cá nhân & gia đình giữ nguyên HTML gốc, tích hợp lưu thông tin khách hàng về Google Sheets và tab Admin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
