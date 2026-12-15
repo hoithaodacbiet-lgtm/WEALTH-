@@ -58,10 +58,11 @@ export function CoverScreen({ visible, onStart }: CoverScreenProps) {
             </div>
 
             {/* Hero Title */}
-            <h1 className="font-serif-luxury text-4xl font-extrabold leading-[1.15] tracking-[-0.01em] text-white sm:text-5xl xl:text-[56px]">
-              Hoạch định Tài chính
-              <br />
-              <span className="gold-shimmer-text">Cá nhân &amp; Gia đình</span>
+            <h1 className="font-serif-luxury text-[26px] font-extrabold leading-[1.18] tracking-[-0.015em] text-white sm:text-[40px] lg:text-[38px] xl:text-[45px]">
+              <span className="block whitespace-nowrap">Hoạch định Tài chính</span>
+              <span className="gold-shimmer-text block whitespace-nowrap">
+                Cá nhân &amp; Gia đình
+              </span>
             </h1>
 
             <p className="mt-4 max-w-lg text-sm italic leading-relaxed text-[#cfe9dc]/95 sm:text-base">
