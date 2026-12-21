@@ -38,6 +38,13 @@ interface AdminAuthRecord {
   createdAt: string;
 }
 
+interface PlanningAuthRecord {
+  username: string;
+  salt: string;
+  hash: string;
+  createdAt: string;
+}
+
 interface SheetConfig {
   spreadsheetId: string;
   spreadsheetUrl: string;
@@ -49,6 +56,7 @@ interface SheetConfig {
 interface StoreData {
   leads: LeadRecord[];
   adminAuth: AdminAuthRecord | null;
+  planningAuth: PlanningAuthRecord | null;
   sheetConfig: SheetConfig | null;
 }
 
@@ -57,7 +65,7 @@ function ensureStore(): StoreData {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(STORE_PATH)) {
-    const empty: StoreData = { leads: [], adminAuth: null, sheetConfig: null };
+    const empty: StoreData = { leads: [], adminAuth: null, planningAuth: null, sheetConfig: null };
     saveStore(empty);
     return empty;
   }
@@ -67,10 +75,17 @@ function ensureStore(): StoreData {
     return {
       leads: Array.isArray(parsed.leads) ? parsed.leads : [],
       adminAuth: parsed.adminAuth && parsed.adminAuth.salt && parsed.adminAuth.hash ? parsed.adminAuth : null,
+      planningAuth:
+        parsed.planningAuth &&
+        parsed.planningAuth.username &&
+        parsed.planningAuth.salt &&
+        parsed.planningAuth.hash
+          ? parsed.planningAuth
+          : null,
       sheetConfig: parsed.sheetConfig && parsed.sheetConfig.spreadsheetId ? parsed.sheetConfig : null,
     };
   } catch {
-    return { leads: [], adminAuth: null, sheetConfig: null };
+    return { leads: [], adminAuth: null, planningAuth: null, sheetConfig: null };
   }
 }
 
@@ -84,6 +99,7 @@ function saveStore(data: StoreData): void {
 }
 
 const sessions = new Map<string, number>();
+const planningSessions = new Map<string, number>();
 
 function createSessionToken(): string {
   const token = crypto.randomBytes(32).toString('hex');
@@ -91,17 +107,23 @@ function createSessionToken(): string {
   return token;
 }
 
-function pruneSessions(): void {
+function createPlanningSessionToken(): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  planningSessions.set(token, Date.now() + SESSION_TTL_MS);
+  return token;
+}
+
+function pruneSessionMap(map: Map<string, number>): void {
   const now = Date.now();
-  for (const [token, exp] of sessions.entries()) {
+  for (const [token, exp] of map.entries()) {
     if (exp <= now) {
-      sessions.delete(token);
+      map.delete(token);
     }
   }
 }
 
 function verifyBearer(req: Request, res: Response, next: NextFunction): void {
-  pruneSessions();
+  pruneSessionMap(sessions);
   const authHeader = req.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Vui lòng đăng nhập Admin.' });
@@ -112,6 +134,23 @@ function verifyBearer(req: Request, res: Response, next: NextFunction): void {
   if (!token || !exp || exp <= Date.now()) {
     sessions.delete(token);
     res.status(401).json({ error: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.' });
+    return;
+  }
+  next();
+}
+
+function verifyPlanningBearer(req: Request, res: Response, next: NextFunction): void {
+  pruneSessionMap(planningSessions);
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Vui lòng đăng nhập để vào Hoạch định Tài chính.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  const exp = planningSessions.get(token);
+  if (!token || !exp || exp <= Date.now()) {
+    planningSessions.delete(token);
+    res.status(401).json({ error: 'Phiên đăng nhập Hoạch định đã hết hạn, vui lòng đăng nhập lại.' });
     return;
   }
   next();
@@ -129,7 +168,7 @@ function hashPassword(password: string): { salt: string; hash: string } {
   return { salt, hash: derived };
 }
 
-function verifyScryptPassword(password: string, auth: AdminAuthRecord): boolean {
+function verifyScryptPassword(password: string, auth: { salt: string; hash: string }): boolean {
   const derived = crypto.scryptSync(password, auth.salt, 64);
   const stored = Buffer.from(auth.hash, 'hex');
   if (derived.length !== stored.length) {
@@ -141,6 +180,22 @@ function verifyScryptPassword(password: string, auth: AdminAuthRecord): boolean 
 function getEnvPasscode(): string {
   return (process.env.ADMIN_PASSCODE || '').trim();
 }
+
+function normalizeUsername(raw: string): string {
+  return raw.replace(/\s+/g, '').trim().toLowerCase();
+}
+
+function getEnvPlanningCredentials(): { username: string; password: string } | null {
+  const username = normalizeUsername(process.env.PLANNING_USERNAME || '');
+  const password = (process.env.PLANNING_PASSWORD || '').trim();
+  if (!username || !password) return null;
+  return { username, password };
+}
+
+const PROTECTED_HTML_URL = '/assets/aistudio/Hoach_dinh_tai_chinh_6611add4.html';
+const PROTECTED_HTML_FILE = IS_PROD
+  ? path.resolve(__dirname, 'dist', 'assets', 'aistudio', 'Hoach_dinh_tai_chinh_6611add4.html')
+  : path.resolve(__dirname, 'public', 'assets', 'aistudio', 'Hoach_dinh_tai_chinh_6611add4.html');
 
 function cleanText(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
@@ -184,8 +239,138 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '64kb' }));
 
-// Public lead submission endpoint (called automatically when user enters info in the original HTML)
-app.post('/api/leads', rateLimit('leads', 60, 60_000), (req: Request, res: Response) => {
+// Block direct unauthenticated URL access to the inner planning HTML asset (including encoded/case variants)
+app.use((req: Request, res: Response, next: NextFunction) => {
+  let decodedPath = req.path;
+  try {
+    decodedPath = decodeURIComponent(req.path);
+  } catch {
+    res.status(400).json({ error: 'Đường dẫn không hợp lệ.' });
+    return;
+  }
+  const normalized = path.posix.normalize(decodedPath).toLowerCase();
+  if (normalized === PROTECTED_HTML_URL.toLowerCase()) {
+    res.status(401).json({ error: 'Vui lòng đăng nhập để xem nội dung Hoạch định Tài chính.' });
+    return;
+  }
+  next();
+});
+
+// Planning login status
+app.get('/api/planning/status', (_req: Request, res: Response) => {
+  const envCreds = getEnvPlanningCredentials();
+  const store = ensureStore();
+  res.json({
+    envManaged: Boolean(envCreds),
+    needsSetup: !envCreds && !store.planningAuth,
+  });
+});
+
+// One-time planning credential claim when env vars are not configured
+app.post('/api/planning/setup', rateLimit('planning-setup', 10, 60_000), (req: Request, res: Response) => {
+  if (getEnvPlanningCredentials()) {
+    res.status(409).json({
+      error: 'Tài khoản Hoạch định đang được quản lý qua biến môi trường hệ thống.',
+    });
+    return;
+  }
+  const store = ensureStore();
+  if (store.planningAuth) {
+    res.status(409).json({ error: 'Tài khoản Hoạch định đã được thiết lập trước đó.' });
+    return;
+  }
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const rawUsername = cleanText(body.username, 80);
+  const username = normalizeUsername(rawUsername);
+  const password = typeof body.password === 'string' ? body.password : '';
+
+  if (username.length < 3 || username.length > 64) {
+    res.status(400).json({ error: 'Tên đăng nhập phải từ 3 đến 64 ký tự.' });
+    return;
+  }
+  if (password.length < 6 || password.length > 128) {
+    res.status(400).json({ error: 'Mật khẩu phải từ 6 đến 128 ký tự.' });
+    return;
+  }
+
+  const { salt, hash } = hashPassword(password);
+  store.planningAuth = {
+    username,
+    salt,
+    hash,
+    createdAt: new Date().toISOString(),
+  };
+  saveStore(store);
+  const token = createPlanningSessionToken();
+  res.status(201).json({ ok: true, token });
+});
+
+// Planning login
+app.post('/api/planning/login', rateLimit('planning-login', 15, 60_000), (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+  const rawUsername = cleanText(body.username, 80);
+  const username = normalizeUsername(rawUsername);
+  const password = typeof body.password === 'string' ? body.password : '';
+
+  if (!username || !password || password.length > 128) {
+    res.status(400).json({ error: 'Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.' });
+    return;
+  }
+
+  const envCreds = getEnvPlanningCredentials();
+  const store = ensureStore();
+
+  let valid = false;
+  if (envCreds) {
+    const userOk = sha256Equal(username, envCreds.username);
+    const passOk = sha256Equal(password, envCreds.password);
+    valid = userOk && passOk;
+  } else if (store.planningAuth) {
+    const userOk = sha256Equal(username, store.planningAuth.username);
+    const passOk = verifyScryptPassword(password, store.planningAuth);
+    valid = userOk && passOk;
+  } else {
+    res.status(409).json({ error: 'Chưa thiết lập tài khoản đăng nhập Hoạch định.' });
+    return;
+  }
+
+  if (!valid) {
+    res.status(401).json({ error: 'Tên đăng nhập hoặc mật khẩu không đúng.' });
+    return;
+  }
+
+  const token = createPlanningSessionToken();
+  res.json({ ok: true, token });
+});
+
+app.post('/api/planning/logout', (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    planningSessions.delete(authHeader.slice(7).trim());
+  }
+  res.json({ ok: true });
+});
+
+// Authenticated endpoint serving the untouched original financial planning HTML
+app.get('/api/planning/content', verifyPlanningBearer, (_req: Request, res: Response) => {
+  try {
+    const fallbackPath = path.resolve(__dirname, 'public', 'assets', 'aistudio', 'Hoach_dinh_tai_chinh_6611add4.html');
+    const targetPath = fs.existsSync(PROTECTED_HTML_FILE) ? PROTECTED_HTML_FILE : fallbackPath;
+    if (!fs.existsSync(targetPath)) {
+      res.status(404).json({ error: 'Không tìm thấy nội dung Hoạch định Tài chính.' });
+      return;
+    }
+    const html = fs.readFileSync(targetPath, 'utf8');
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch {
+    res.status(500).json({ error: 'Không thể tải nội dung Hoạch định Tài chính.' });
+  }
+});
+
+// Lead submission endpoint (called automatically when authenticated user enters info in the original HTML)
+app.post('/api/leads', verifyPlanningBearer, rateLimit('leads', 60, 60_000), (req: Request, res: Response) => {
   const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
   const rawSessionId = cleanText(body.sessionId, 80);
   const sessionId = /^[a-zA-Z0-9_-]{8,80}$/.test(rawSessionId) ? rawSessionId : crypto.randomUUID();

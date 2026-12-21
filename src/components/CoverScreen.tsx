@@ -4,6 +4,8 @@ import {
   Award,
   GraduationCap,
   HeartHandshake,
+  Lock,
+  LogOut,
   Mail,
   Phone,
   ShieldCheck,
@@ -14,6 +16,8 @@ import {
 interface CoverScreenProps {
   visible: boolean;
   onStart: () => void;
+  isUnlocked?: boolean;
+  onLogout?: () => void;
 }
 
 const WEALTH_PILLARS = [
@@ -23,7 +27,7 @@ const WEALTH_PILLARS = [
   { label: 'Sức khoẻ bền vững', icon: Sparkles },
 ];
 
-export function CoverScreen({ visible, onStart }: CoverScreenProps) {
+export function CoverScreen({ visible, onStart, isUnlocked = false, onLogout }: CoverScreenProps) {
   if (!visible) return null;
 
   return (
@@ -91,9 +95,21 @@ export function CoverScreen({ visible, onStart }: CoverScreenProps) {
                 onClick={onStart}
                 className="group inline-flex cursor-pointer items-center gap-2.5 rounded-full bg-gradient-to-br from-[#fff2b8] via-[#d4a84b] to-[#b8893a] px-8 py-4 text-sm font-extrabold tracking-wide text-[#2b1e03] shadow-[0_14px_34px_rgba(0,0,0,0.55),0_0_0_4px_rgba(230,199,128,0.22)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_18px_40px_rgba(0,0,0,0.6),0_0_0_5px_rgba(230,199,128,0.34)] active:translate-y-0 sm:text-base"
               >
-                <span>Bắt đầu hoạch định</span>
+                {!isUnlocked && <Lock className="h-4 w-4 text-[#2b1e03]/85" />}
+                <span>{isUnlocked ? 'Tiếp tục hoạch định' : 'Bắt đầu hoạch định'}</span>
                 <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />
               </button>
+
+              {isUnlocked && onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#e6c780]/40 bg-black/25 px-4 py-3 text-xs font-semibold text-[#f2e2b3] transition hover:border-[#e6c780] hover:bg-[#e6c780]/15"
+                >
+                  <LogOut className="h-3.5 w-3.5 text-[#e6c780]" />
+                  <span>Đăng xuất</span>
+                </button>
+              )}
             </div>
           </motion.div>
 

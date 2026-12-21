@@ -24,6 +24,11 @@ export interface AdminStatus {
   needsSetup: boolean;
 }
 
+export interface PlanningAuthStatus {
+  envManaged: boolean;
+  needsSetup: boolean;
+}
+
 export interface AdminLeadsResponse {
   leads: LeadRecord[];
   total: number;

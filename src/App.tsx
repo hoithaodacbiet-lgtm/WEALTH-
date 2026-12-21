@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import { ShieldCheck } from 'lucide-react';
+import { LogOut, ShieldCheck } from 'lucide-react';
 import { AdminDrawer } from './components/AdminDrawer';
 import { CoverScreen } from './components/CoverScreen';
+import { PlanningLoginModal } from './components/PlanningLoginModal';
 
-const ORIGINAL_HTML_URL = '/assets/aistudio/Hoach_dinh_tai_chinh_6611add4.html';
 const VISITOR_SESSION_KEY = 'km_visitor_sid';
 const BRAND_LABEL = 'WEALTH ANALYTICS - TUYEN NGUYEN';
 const TUYEN_TAB_ID = 'tab-tuyen-nguyen';
@@ -100,11 +100,23 @@ export default function App() {
   const debounceTimerRef = useRef<number | null>(null);
   const lastSubmittedRef = useRef<string>('');
   const cleanupRef = useRef<(() => void) | null>(null);
+  const planningTokenRef = useRef<string | null>(null);
+
   const [adminOpen, setAdminOpen] = useState(false);
   const [showCover, setShowCover] = useState(true);
+  const [loginOpen, setLoginOpen] = useState(false);
+  // Planning session token & fetched HTML kept strictly in React memory (never localStorage/sessionStorage)
+  const [planningToken, setPlanningToken] = useState<string | null>(null);
+  const [planningHtml, setPlanningHtml] = useState<string | null>(null);
+
+  useEffect(() => {
+    planningTokenRef.current = planningToken;
+  }, [planningToken]);
 
   const submitProfile = useCallback(
     async (doc: Document, source: 'trang-chu' | 'nhap-lieu' | 'xem-ket-qua', force = false) => {
+      const token = planningTokenRef.current;
+      if (!token) return;
       const profile = readProfileFromIframe(doc);
       if (!profile.name && !profile.dob && !profile.sex && !profile.phone) {
         return;
@@ -116,9 +128,12 @@ export default function App() {
       lastSubmittedRef.current = signature;
 
       try {
-        await fetch('/api/leads', {
+        const res = await fetch('/api/leads', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
             sessionId: getOrCreateSessionId(),
             ...profile,
@@ -126,6 +141,13 @@ export default function App() {
           }),
           keepalive: true,
         });
+        if (res.status === 401) {
+          lastSubmittedRef.current = '';
+          setPlanningToken(null);
+          setPlanningHtml(null);
+          setShowCover(true);
+          setLoginOpen(true);
+        }
       } catch {
         // Allow retry on next interaction if network hiccups
         lastSubmittedRef.current = '';
@@ -267,49 +289,137 @@ export default function App() {
   }, []);
 
   const handleStart = () => {
-    const doc = iframeRef.current?.contentDocument;
-    if (doc) {
-      doc.getElementById('cover')?.classList.add('off');
-      applyBrandText(doc);
+    if (planningToken && planningHtml) {
+      const doc = iframeRef.current?.contentDocument;
+      if (doc) {
+        doc.getElementById('cover')?.classList.add('off');
+        applyBrandText(doc);
+        ensureTuyenNguyenTab(doc);
+      }
+      setShowCover(false);
+      return;
     }
+    setLoginOpen(true);
+  };
+
+  const handleAuthenticated = async (token: string) => {
+    const res = await fetch('/api/planning/content', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      let message = 'Không thể tải nội dung Hoạch định Tài chính.';
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data.error) message = data.error;
+      } catch {
+        // Keep generic message
+      }
+      throw new Error(message);
+    }
+    const html = await res.text();
+    planningTokenRef.current = token;
+    setPlanningToken(token);
+    setPlanningHtml(html);
+    setLoginOpen(false);
     setShowCover(false);
+  };
+
+  const handleLogoutPlanning = async () => {
+    const currentToken = planningTokenRef.current;
+    const doc = iframeRef.current?.contentDocument;
+    if (doc && currentToken) {
+      await submitProfile(doc, 'trang-chu');
+    }
+    cleanupRef.current?.();
+    if (currentToken) {
+      try {
+        await fetch('/api/planning/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${currentToken}` },
+        });
+      } catch {
+        // Clear local state regardless of network hiccup
+      }
+    }
+    planningTokenRef.current = null;
+    lastSubmittedRef.current = '';
+    setPlanningToken(null);
+    setPlanningHtml(null);
+    setShowCover(true);
   };
 
   // Also ensure the latest filled fields are sent right before the admin opens the Admin drawer
   const handleOpenAdmin = () => {
     const doc = iframeRef.current?.contentDocument;
-    if (doc) {
+    if (doc && planningTokenRef.current) {
       void submitProfile(doc, 'trang-chu');
     }
     setAdminOpen(true);
   };
 
+  const isUnlocked = Boolean(planningToken && planningHtml);
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#04170f]">
-      {/* Exact unmodified HTML application embedded full-screen */}
-      <iframe
-        ref={iframeRef}
-        src={ORIGINAL_HTML_URL}
-        title="Hoạch định Tài chính Cá nhân"
-        onLoad={attachIframeListeners}
-        className="block h-full w-full border-0"
-      />
+      {/* Exact unmodified HTML application is only fetched and mounted after login */}
+      {isUnlocked && planningHtml && (
+        <iframe
+          ref={iframeRef}
+          srcDoc={planningHtml}
+          title="Hoạch định Tài chính Cá nhân"
+          onLoad={attachIframeListeners}
+          className="block h-full w-full border-0"
+        />
+      )}
 
       {/* Luxury cover screen featuring Tuyền Nguyễn */}
       <AnimatePresence>
-        {showCover && <CoverScreen visible={showCover} onStart={handleStart} />}
+        {showCover && (
+          <CoverScreen
+            visible={showCover}
+            onStart={handleStart}
+            isUnlocked={isUnlocked}
+            onLogout={() => void handleLogoutPlanning()}
+          />
+        )}
       </AnimatePresence>
 
-      {/* Discreet Admin tab trigger outside the original HTML */}
-      <button
-        type="button"
-        onClick={handleOpenAdmin}
-        title="Mở tab Admin quản lý thông tin khách hàng"
-        className="fixed top-4 right-4 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#e6c780]/60 bg-[#051d14]/90 px-3.5 py-2 text-xs font-bold text-[#f6e6b0] opacity-85 shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-[#082d1f] hover:opacity-100 print:hidden"
-      >
-        <ShieldCheck className="h-3.5 w-3.5 text-[#e6c780]" />
-        Admin
-      </button>
+      {/* Login modal gating access to Hoạch định */}
+      <AnimatePresence>
+        {loginOpen && (
+          <PlanningLoginModal
+            open={loginOpen}
+            onClose={() => setLoginOpen(false)}
+            onAuthenticated={handleAuthenticated}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Discreet top-right controls outside the original HTML */}
+      <div className="fixed top-4 right-4 z-40 flex items-center gap-2 print:hidden">
+        {isUnlocked && !showCover && (
+          <button
+            type="button"
+            onClick={() => void handleLogoutPlanning()}
+            title="Đăng xuất khỏi phần Hoạch định"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#e6c780]/45 bg-[#051d14]/90 px-3 py-2 text-xs font-semibold text-[#f2e2b3] opacity-85 shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-[#082d1f] hover:opacity-100"
+          >
+            <LogOut className="h-3.5 w-3.5 text-[#e6c780]" />
+            <span className="hidden sm:inline">Đăng xuất</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={handleOpenAdmin}
+          title="Mở tab Admin quản lý thông tin khách hàng"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#e6c780]/60 bg-[#051d14]/90 px-3.5 py-2 text-xs font-bold text-[#f6e6b0] opacity-85 shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-[#082d1f] hover:opacity-100"
+        >
+          <ShieldCheck className="h-3.5 w-3.5 text-[#e6c780]" />
+          Admin
+        </button>
+      </div>
 
       <AdminDrawer open={adminOpen} onClose={() => setAdminOpen(false)} />
     </div>
