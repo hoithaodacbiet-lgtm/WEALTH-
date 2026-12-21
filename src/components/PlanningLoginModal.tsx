@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { Eye, EyeOff, Loader2, Lock, ShieldCheck, User, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  User,
+  X,
+} from 'lucide-react';
+import { readApiJson } from '../lib/http';
 import type { PlanningAuthStatus } from '../lib/types';
 
 interface PlanningLoginModalProps {
@@ -17,6 +28,7 @@ export function PlanningLoginModal({
 }: PlanningLoginModalProps) {
   const [status, setStatus] = useState<PlanningAuthStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -26,16 +38,29 @@ export function PlanningLoginModal({
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
+    setServerError(null);
     setError(null);
     try {
-      const res = await fetch('/api/planning/status');
-      if (!res.ok) {
-        throw new Error('Không kiểm tra được trạng thái đăng nhập.');
+      const res = await fetch('/api/planning/status', { cache: 'no-store' });
+      const parsed = await readApiJson<PlanningAuthStatus & { error?: string }>(res);
+      if (!parsed.isJson || !parsed.data) {
+        setStatus(null);
+        setServerError(
+          parsed.error || 'Không kết nối được máy chủ đăng nhập. Vui lòng thử lại.'
+        );
+        return;
       }
-      const data = (await res.json()) as PlanningAuthStatus;
-      setStatus(data);
+      if (!res.ok) {
+        setStatus(null);
+        setServerError(
+          parsed.data.error || 'Không kiểm tra được trạng thái đăng nhập.'
+        );
+        return;
+      }
+      setStatus(parsed.data);
     } catch {
-      setError('Không kết nối được máy chủ. Vui lòng thử lại.');
+      setStatus(null);
+      setServerError('Không kết nối được máy chủ. Vui lòng kiểm tra mạng và thử lại.');
     } finally {
       setStatusLoading(false);
     }
@@ -48,6 +73,7 @@ export function PlanningLoginModal({
     setConfirmPassword('');
     setShowPassword(false);
     setError(null);
+    setServerError(null);
     void loadStatus();
   }, [open, loadStatus]);
 
@@ -68,7 +94,7 @@ export function PlanningLoginModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting || statusLoading) return;
+    if (submitting || statusLoading || !status) return;
 
     const cleanUser = username.trim();
     if (!cleanUser || !password) {
@@ -100,16 +126,22 @@ export function PlanningLoginModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: cleanUser, password }),
       });
-      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setError(data.error || 'Tên đăng nhập hoặc mật khẩu không đúng.');
+      const parsed = await readApiJson<{ ok?: boolean; token?: string; error?: string }>(res);
+      if (!parsed.isJson || !parsed.data) {
+        setServerError(
+          parsed.error || 'Máy chủ không phản hồi đúng định dạng. Vui lòng thử lại.'
+        );
+        return;
+      }
+      if (!res.ok || !parsed.data.token) {
+        setError(parsed.data.error || 'Tên đăng nhập hoặc mật khẩu không đúng.');
         if (res.status === 409) {
           void loadStatus();
         }
         return;
       }
 
-      await onAuthenticated(data.token);
+      await onAuthenticated(parsed.data.token);
       setPassword('');
       setConfirmPassword('');
     } catch (err) {
@@ -155,25 +187,54 @@ export function PlanningLoginModal({
         <div className="px-7 pb-7 pt-8">
           <div className="mb-5 flex flex-col items-center text-center">
             <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-[#e6c780]/45 bg-[#e6c780]/15 text-[#f6e6b0] shadow-inner">
-              {isSetup ? <ShieldCheck className="h-6 w-6" /> : <Lock className="h-6 w-6" />}
+              {serverError ? (
+                <AlertCircle className="h-6 w-6 text-amber-300" />
+              ) : isSetup ? (
+                <ShieldCheck className="h-6 w-6" />
+              ) : (
+                <Lock className="h-6 w-6" />
+              )}
             </div>
             <p className="text-[10px] font-bold uppercase tracking-[0.26em] text-[#e6c780]">
               WEALTH ANALYTICS - TUYEN NGUYEN
             </p>
             <h2 className="font-serif-luxury mt-1.5 text-2xl font-extrabold text-white">
-              {isSetup ? 'Thiết lập tài khoản' : 'Đăng nhập Hoạch định'}
+              {serverError
+                ? 'Không kết nối được máy chủ'
+                : isSetup
+                  ? 'Thiết lập tài khoản'
+                  : 'Đăng nhập Hoạch định'}
             </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#c6dad0]">
-              {isSetup
-                ? 'Lần đầu sử dụng: vui lòng thiết lập tên đăng nhập và mật khẩu để bảo vệ nội dung hoạch định.'
-                : 'Nhập đúng tên đăng nhập và mật khẩu để mở toàn bộ công cụ hoạch định tài chính.'}
-            </p>
+            {!serverError && (
+              <p className="mt-1.5 text-xs leading-relaxed text-[#c6dad0]">
+                {isSetup
+                  ? 'Lần đầu sử dụng: vui lòng thiết lập tên đăng nhập và mật khẩu để bảo vệ nội dung hoạch định.'
+                  : 'Nhập đúng tên đăng nhập và mật khẩu để mở toàn bộ công cụ hoạch định tài chính.'}
+              </p>
+            )}
           </div>
 
           {statusLoading ? (
             <div className="flex flex-col items-center justify-center py-8 text-[#f6e6b0]">
               <Loader2 className="h-6 w-6 animate-spin" />
               <p className="mt-2 text-xs text-[#c6dad0]">Đang kiểm tra trạng thái...</p>
+            </div>
+          ) : serverError ? (
+            <div className="space-y-4">
+              <div
+                role="alert"
+                className="rounded-2xl border border-amber-400/35 bg-amber-950/35 px-4 py-3.5 text-xs leading-relaxed text-amber-100"
+              >
+                {serverError}
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadStatus()}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-gradient-to-br from-[#fff2b8] via-[#d4a84b] to-[#b8893a] px-6 py-3 text-sm font-extrabold tracking-wide text-[#2b1e03] shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition hover:brightness-105"
+              >
+                <RefreshCw className="h-4 w-4" />
+                <span>Thử kết nối lại</span>
+              </button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">

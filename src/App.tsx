@@ -309,13 +309,21 @@ export default function App() {
     });
     if (!res.ok) {
       let message = 'Không thể tải nội dung Hoạch định Tài chính.';
-      try {
-        const data = (await res.json()) as { error?: string };
-        if (data.error) message = data.error;
-      } catch {
-        // Keep generic message
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('application/json')) {
+        try {
+          const data = (await res.json()) as { error?: string };
+          if (data.error) message = data.error;
+        } catch {
+          // Keep generic message
+        }
       }
       throw new Error(message);
+    }
+    if (res.headers.get('x-planning-content') !== '1') {
+      throw new Error(
+        'Máy chủ chưa trả về đúng nội dung Hoạch định Tài chính. Vui lòng mở đường link ứng dụng được xuất bản trực tiếp từ AI Studio.'
+      );
     }
     const html = await res.text();
     planningTokenRef.current = token;

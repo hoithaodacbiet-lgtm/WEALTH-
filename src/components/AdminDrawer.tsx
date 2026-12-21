@@ -30,6 +30,7 @@ import {
   initGoogleAuth,
   overwriteAllLeadsInSheet,
 } from '../lib/googleAuth';
+import { readApiJson } from '../lib/http';
 import type { AdminLeadsResponse, AdminStatus, LeadRecord, SheetConfig } from '../lib/types';
 
 interface AdminDrawerProps {
@@ -116,11 +117,21 @@ export function AdminDrawer({ open, onClose }: AdminDrawerProps) {
   const fetchAdminStatus = useCallback(async () => {
     setStatusLoading(true);
     try {
-      const res = await fetch('/api/admin/status');
-      if (!res.ok) throw new Error('Không kiểm tra được trạng thái Admin.');
-      const data = (await res.json()) as AdminStatus;
-      setAdminStatus(data);
+      const res = await fetch('/api/admin/status', { cache: 'no-store' });
+      const parsed = await readApiJson<AdminStatus & { error?: string }>(res);
+      if (!parsed.isJson || !parsed.data) {
+        setAdminStatus(null);
+        setAuthError(parsed.error || 'Không kiểm tra được trạng thái Admin.');
+        return;
+      }
+      if (!res.ok) {
+        setAdminStatus(null);
+        setAuthError(parsed.data.error || 'Không kiểm tra được trạng thái Admin.');
+        return;
+      }
+      setAdminStatus(parsed.data);
     } catch {
+      setAdminStatus(null);
       setAuthError('Không kết nối được máy chủ.');
     } finally {
       setStatusLoading(false);
@@ -135,16 +146,22 @@ export function AdminDrawer({ open, onClose }: AdminDrawerProps) {
       try {
         const res = await fetch('/api/admin/leads', {
           headers: { Authorization: `Bearer ${tok}` },
+          cache: 'no-store',
         });
         if (res.status === 401) {
           setAdminToken(null);
           setAuthError('Phiên Admin đã hết hạn, vui lòng đăng nhập lại.');
           return;
         }
-        if (!res.ok) throw new Error('Không tải được danh sách.');
-        const data = (await res.json()) as AdminLeadsResponse;
-        setLeads(data.leads);
-        setSheetConfig(data.sheetConfig);
+        const parsed = await readApiJson<AdminLeadsResponse & { error?: string }>(res);
+        if (!parsed.isJson || !parsed.data) {
+          throw new Error(parsed.error || 'Không tải được danh sách.');
+        }
+        if (!res.ok) {
+          throw new Error(parsed.data.error || 'Không tải được danh sách.');
+        }
+        setLeads(parsed.data.leads);
+        setSheetConfig(parsed.data.sheetConfig);
       } catch (err) {
         setNotice({
           type: 'err',
@@ -177,15 +194,19 @@ export function AdminDrawer({ open, onClose }: AdminDrawerProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
       });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Mật khẩu không đúng.');
+      const parsed = await readApiJson<{ token?: string; error?: string }>(res);
+      if (!parsed.isJson || !parsed.data) {
+        setAuthError(parsed.error || 'Không kết nối được máy chủ.');
+        return;
+      }
+      if (!res.ok || !parsed.data.token) {
+        setAuthError(parsed.data.error || 'Mật khẩu không đúng.');
         return;
       }
       setPassword('');
-      setAdminToken(data.token);
+      setAdminToken(parsed.data.token);
       setNotice(null);
-      await fetchLeads(data.token);
+      await fetchLeads(parsed.data.token);
     } catch {
       setAuthError('Không kết nối được máy chủ.');
     } finally {
@@ -211,17 +232,21 @@ export function AdminDrawer({ open, onClose }: AdminDrawerProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
       });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Không thiết lập được mật khẩu.');
+      const parsed = await readApiJson<{ token?: string; error?: string }>(res);
+      if (!parsed.isJson || !parsed.data) {
+        setAuthError(parsed.error || 'Không kết nối được máy chủ.');
+        return;
+      }
+      if (!res.ok || !parsed.data.token) {
+        setAuthError(parsed.data.error || 'Không thiết lập được mật khẩu.');
         return;
       }
       setPassword('');
       setConfirmPassword('');
-      setAdminToken(data.token);
+      setAdminToken(parsed.data.token);
       setAdminStatus({ envManaged: false, needsSetup: false });
       setNotice({ type: 'ok', text: 'Đã thiết lập mật khẩu Admin thành công.' });
-      await fetchLeads(data.token);
+      await fetchLeads(parsed.data.token);
     } catch {
       setAuthError('Không kết nối được máy chủ.');
     } finally {

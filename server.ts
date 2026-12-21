@@ -363,6 +363,7 @@ app.get('/api/planning/content', verifyPlanningBearer, (_req: Request, res: Resp
     const html = fs.readFileSync(targetPath, 'utf8');
     res.setHeader('Cache-Control', 'no-store, private');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('X-Planning-Content', '1');
     res.send(html);
   } catch {
     res.status(500).json({ error: 'Không thể tải nội dung Hoạch định Tài chính.' });
