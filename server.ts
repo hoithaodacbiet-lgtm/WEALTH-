@@ -60,16 +60,11 @@ interface StoreData {
   sheetConfig: SheetConfig | null;
 }
 
-function ensureStore(): StoreData {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(STORE_PATH)) {
-    const empty: StoreData = { leads: [], adminAuth: null, planningAuth: null, sheetConfig: null };
-    saveStore(empty);
-    return empty;
-  }
+function readStore(): StoreData {
   try {
+    if (!fs.existsSync(STORE_PATH)) {
+      return { leads: [], adminAuth: null, planningAuth: null, sheetConfig: null };
+    }
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<StoreData>;
     return {
@@ -87,6 +82,18 @@ function ensureStore(): StoreData {
   } catch {
     return { leads: [], adminAuth: null, planningAuth: null, sheetConfig: null };
   }
+}
+
+function ensureStore(): StoreData {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(STORE_PATH)) {
+    const empty: StoreData = { leads: [], adminAuth: null, planningAuth: null, sheetConfig: null };
+    saveStore(empty);
+    return empty;
+  }
+  return readStore();
 }
 
 function saveStore(data: StoreData): void {
@@ -259,7 +266,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // Planning login status
 app.get('/api/planning/status', (_req: Request, res: Response) => {
   const envCreds = getEnvPlanningCredentials();
-  const store = ensureStore();
+  const store = readStore();
   res.json({
     envManaged: Boolean(envCreds),
     needsSetup: !envCreds && !store.planningAuth,
@@ -452,7 +459,7 @@ app.post('/api/leads', verifyPlanningBearer, rateLimit('leads', 60, 60_000), (re
 // Admin auth status
 app.get('/api/admin/status', (_req: Request, res: Response) => {
   const envPass = getEnvPasscode();
-  const store = ensureStore();
+  const store = readStore();
   res.json({
     envManaged: Boolean(envPass),
     needsSetup: !envPass && !store.adminAuth,

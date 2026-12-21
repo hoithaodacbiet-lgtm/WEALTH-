@@ -5,16 +5,23 @@ export interface ParsedApiResponse<T> {
 }
 
 const STATIC_HOST_MESSAGE =
-  'Máy chủ xử lý đăng nhập chưa hoạt động trên địa chỉ web này. Nếu bạn đang mở bản web tĩnh (như Netlify), vui lòng mở đường link ứng dụng có máy chủ backend (xuất bản trực tiếp từ AI Studio) để đăng nhập và lưu thông tin khách hàng.';
+  'Máy chủ xử lý đăng nhập chưa hoạt động trên địa chỉ web này (lỗi 404/HTML). Hãy bấm Publish trong AI Studio để xuất bản đầy đủ cả máy chủ backend và mở đúng đường link mới được tạo (bản tĩnh trên Netlify không chạy được đăng nhập và lưu dữ liệu).';
 
 /**
  * Safely parses JSON from API responses and prevents raw
  * `Unexpected token '<', "<!DOCTYPE "...` errors when a static host
- * rewrites `/api/*` requests to `index.html`.
+ * or missing backend returns HTML instead of JSON.
  */
 export async function readApiJson<T>(res: Response): Promise<ParsedApiResponse<T>> {
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   if (!contentType.includes('application/json')) {
+    if (res.status >= 500) {
+      return {
+        data: null,
+        isJson: false,
+        error: `Máy chủ đang gặp sự cố (HTTP ${res.status}). Vui lòng thử lại sau ít phút.`,
+      };
+    }
     return {
       data: null,
       isJson: false,
